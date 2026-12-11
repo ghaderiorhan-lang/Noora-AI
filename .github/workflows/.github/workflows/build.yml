@@ -1,0 +1,94 @@
+name: Build Nora APK
+
+on:
+workflow_dispatch:
+push:
+
+jobs:
+build:
+runs-on: ubuntu-latest
+
+steps:
+  - name: Checkout repository
+    uses: actions/checkout@v4
+
+  - name: Setup Java
+    uses: actions/setup-java@v4
+    with:
+      distribution: temurin
+      java-version: '17'
+
+  - name: Setup Gradle
+    uses: gradle/actions/setup-gradle@v4
+    with:
+      gradle-version: '8.9'
+
+  - name: Check Android SDK
+    run: |
+      echo "ANDROID_HOME=$ANDROID_HOME"
+      test -d "$ANDROID_HOME/platform-tools"
+
+  - name: Extract Nora project
+    run: |
+      unzip -q NoraAI_Android_Starter.zip -d extracted
+      ls extracted
+
+  - name: Fix Java and Kotlin versions
+    run: |
+      python3 - <<'PY'
+      from pathlib import Path
+      import re
+
+      files = list(Path("extracted").rglob("app/build.gradle.kts"))
+      if not files:
+          raise SystemExit("app/build.gradle.kts not found")
+
+      for path in files:
+          text = path.read_text()
+
+          if "compileOptions {" not in text:
+              text = text.replace(
+                  "android {",
+                  """android {
+          compileOptions {
+              sourceCompatibility = JavaVersion.VERSION_17
+              targetCompatibility = JavaVersion.VERSION_17
+          }
+      """, 1)
+
+          else:
+              text = re.sub(
+                  r"sourceCompatibility\s*=\s*JavaVersion\.VERSION_\d+",
+                  "sourceCompatibility = JavaVersion.VERSION_17", text)
+              text = re.sub(
+                  r"targetCompatibility\s*=\s*JavaVersion\.VERSION_\d+",
+                  "targetCompatibility = JavaVersion.VERSION_17", text)
+
+          if "kotlinOptions {" not in text:
+              text = text.replace(
+                  "android {",
+                  """android {
+          kotlinOptions {
+              jvmTarget = "17"
+          }
+      """, 1)
+          else:
+              text = re.sub(
+                  r'jvmTarget\s*=\s*["\']\d+["\']',
+                  'jvmTarget = "17"', text)
+
+          path.write_text(text)
+          print("Fixed:", path)
+      PY
+
+  - name: Build Nora APK
+    run: |
+      cd extracted/NoraAI_Android
+      gradle --no-daemon assembleDebug
+
+  - name: Upload Nora APK
+    uses: actions/upload-artifact@v4
+    with:
+      name: NoraAI-APK
+      path: extracted/NoraAI_Android/app/build/outputs/apk/debug/app-debug.apk
+      if-no-files-found: error
